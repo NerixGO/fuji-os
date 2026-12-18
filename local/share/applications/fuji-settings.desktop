@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fuji Settings
+Comment=Customize Fuji OS: look, windows, bar, displays, sound, network, keyboard, accounts
+Exec=qs ipc call settings open ""
+Icon=preferences-system
+Categories=Settings;System;
+Keywords=settings;preferences;theme;wallpaper;keyboard;mouse;display;fuji;

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Hyprland · Fuji OS
+Comment=Fuji OS: Hyprland + FujiShell
+Exec=/usr/local/bin/fuji-session
+Type=Application
+DesktopNames=Hyprland
+Keywords=tiling;wayland;compositor;fuji;

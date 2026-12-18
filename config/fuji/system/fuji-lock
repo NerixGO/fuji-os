@@ -1,0 +1,36 @@
+#!/bin/sh
+# Fuji lock: prepare the lock screen's background, then run hyprlock.
+# The wallpaper is blurred here (edges mirrored, so the corners don't go dark like hyprlock's own
+# blur makes them) and cached until the wallpaper changes.
+#   fuji-lock --prepare   only make the background (the shell runs this when the wallpaper changes)
+[ "$1" = "--prepare" ] || { pidof hyprlock >/dev/null && exit 0; }
+wall=$(readlink -f "$HOME/.cache/quickshell/wallpaper")
+out="$HOME/.cache/fuji/lock-bg.png"
+stamp="$HOME/.cache/fuji/lock-bg.src"
+if [ -n "$wall" ] && { [ ! -f "$out" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$wall" ]; }; then
+    python3 - "$wall" "$out" <<'PY' && echo "$wall" >"$stamp"
+import sys
+from PIL import Image, ImageFilter, ImageEnhance, ImageOps
+src, out = sys.argv[1:3]
+im = Image.open(src).convert("RGB")
+w, h = im.size
+scale = 1920 / max(w, 1)
+im = im.resize((1920, max(1, round(h * scale))), Image.LANCZOS)
+pad = 80
+big = Image.new("RGB", (im.width + 2 * pad, im.height + 2 * pad))
+# mirror the edges into the padding so the blur has real colors there, not black
+big.paste(ImageOps.expand(im, border=0), (pad, pad))
+big.paste(im.crop((0, 0, pad, im.height)).transpose(Image.FLIP_LEFT_RIGHT), (0, pad))
+big.paste(im.crop((im.width - pad, 0, im.width, im.height)).transpose(Image.FLIP_LEFT_RIGHT), (im.width + pad, pad))
+top = big.crop((0, pad, big.width, 2 * pad)).transpose(Image.FLIP_TOP_BOTTOM)
+bottom = big.crop((0, big.height - 2 * pad, big.width, big.height - pad)).transpose(Image.FLIP_TOP_BOTTOM)
+big.paste(top, (0, 0)); big.paste(bottom, (0, big.height - pad))
+big = big.filter(ImageFilter.GaussianBlur(14))
+im = big.crop((pad, pad, pad + im.width, pad + im.height))
+im = ImageEnhance.Color(im).enhance(1.25)
+im = ImageEnhance.Brightness(im).enhance(0.84)
+im.save(out)
+PY
+fi
+[ "$1" = "--prepare" ] && exit 0
+exec hyprlock "$@"

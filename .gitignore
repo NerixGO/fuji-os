@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+build/
+config/quickshell/gcal/
+*client_secret*.json
+*token*.json

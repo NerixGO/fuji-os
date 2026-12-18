@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Web browser (Fuji)
+Comment=Opens links in your browser (Fuji Settings → Default apps) and brings it to the front
+Exec=/home/devax/.config/fuji/system/fuji-open-url %U
+Icon=web-browser
+NoDisplay=true
+MimeType=x-scheme-handler/unknown;x-scheme-handler/about;x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;

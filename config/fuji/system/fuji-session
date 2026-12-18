@@ -1,0 +1,57 @@
+#!/bin/sh
+# Fuji OS session (Hyprland). Started by the login screen ("Hyprland · Fuji OS").
+#
+# On laptops with two GPUs, Hyprland draws on the first GPU it finds (usually the Intel one) and
+# copies every frame to the other GPU for screens plugged into it (the NVIDIA HDMI port). That copy
+# costs latency and makes a 144 Hz monitor feel like 60 Hz. So: if an external monitor is
+# connected to a GPU, that GPU goes first (AQ_DRM_DEVICES). Laptop screen only: unchanged.
+#   fuji-session --dry-run   prints what it would do
+
+primary=""
+for status in /sys/class/drm/card*-*/status; do
+    [ "$(cat "$status" 2>/dev/null)" = connected ] || continue
+    conn=$(basename "$(dirname "$status")")          # e.g. card0-HDMI-A-5
+    case "$conn" in *eDP* | *LVDS* | *DSI*) continue ;; esac
+    primary=${conn%%-*}                                # card0
+    break
+done
+
+order=""
+if [ -n "$primary" ]; then
+    order="/dev/dri/$primary"
+    for card in /dev/dri/card[0-9]*; do
+        [ "$card" = "/dev/dri/$primary" ] || order="$order:$card"
+    done
+fi
+
+# Driver of the chosen GPU (only NVIDIA needs extra variables)
+driver=""
+[ -n "$primary" ] && driver=$(basename "$(readlink -f "/sys/class/drm/$primary/device/driver")" 2>/dev/null)
+
+if [ "$1" = "--dry-run" ]; then
+    echo "external monitor on: ${primary:-none} (driver ${driver:-?})"
+    echo "AQ_DRM_DEVICES=${order:-<unset: default order>}"
+    exit 0
+fi
+
+if [ -n "$order" ] && [ "$order" != "/dev/dri/$primary" ]; then
+    export AQ_DRM_DEVICES="$order"
+    if [ "$driver" = nvidia ]; then
+        export LIBVA_DRIVER_NAME=nvidia
+        export __GLX_VENDOR_LIBRARY_NAME=nvidia
+        export NVD_BACKEND=direct
+    fi
+fi
+
+# If Hyprland can't start with that GPU order (it quits within seconds), start normally instead
+started=$(date +%s)
+/usr/bin/start-hyprland
+code=$?
+systemctl --user stop fuji-session.target 2>/dev/null
+if [ -n "$AQ_DRM_DEVICES" ] && [ $(( $(date +%s) - started )) -lt 8 ]; then
+    unset AQ_DRM_DEVICES LIBVA_DRIVER_NAME __GLX_VENDOR_LIBRARY_NAME NVD_BACKEND
+    /usr/bin/start-hyprland
+    code=$?
+    systemctl --user stop fuji-session.target 2>/dev/null
+fi
+exit $code

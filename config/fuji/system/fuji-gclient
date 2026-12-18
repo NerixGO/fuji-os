@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Prints one field of the Google OAuth client (client_id / client_secret) for vdirsyncer's
+`client_id.fetch`, so the keys stay in one file instead of being copied into its config."""
+import json, os, sys
+c = json.load(open(os.path.expanduser("~/.config/quickshell/gcal/client_secret.json")))
+print(next(iter(c.values()))[sys.argv[1]])

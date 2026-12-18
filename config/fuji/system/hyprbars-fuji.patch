@@ -1,0 +1,261 @@
+--- barDeco.hpp.orig	2026-09-27 19:07:10.711343684 +0200
++++ barDeco.hpp	2026-09-27 21:54:19.920269510 +0200
+@@ -84,6 +84,7 @@
+     void damageOnButtonHover();
+ 
+     bool inputIsValid();
++    bool edenBorderGrab(Event::SCallbackInfo& info, IPointer::SButtonEvent e);
+     void onMouseButton(Event::SCallbackInfo& info, IPointer::SButtonEvent e);
+     void onTouchDown(Event::SCallbackInfo& info, ITouch::SDownEvent e);
+     void onTouchUp(Event::SCallbackInfo& info, ITouch::SUpEvent e);
+@@ -110,6 +111,8 @@
+     bool                m_bTouchEv       = false;
+     bool                m_bDragPending   = false;
+     bool                m_bCancelledDown = false;
++    bool                m_bEdenGrab      = false; // Fuji: a border move / resize is running
++    bool                m_bFujiRetile    = false; // Fuji: floated in place for a drag; tile it again after
+     int                 m_touchId        = 0;
+ 
+     // store hover state for buttons as a bitfield
+--- barDeco.cpp.orig	2026-09-27 19:07:10.708343666 +0200
++++ barDeco.cpp	2026-09-28 16:06:49.836424853 +0200
+@@ -1,5 +1,16 @@
+ #include "barDeco.hpp"
+ 
++#include <linux/input-event-codes.h>
++
++#include <algorithm>
++#include <cairo/cairo.h>
++#include <cstdio>
++#include <cstdlib>
++#include <mutex>
++#include <thread>
++#include <unordered_map>
++#include <unordered_set>
++
+ #include <hyprland/src/Compositor.hpp>
+ #include <hyprland/src/desktop/state/FocusState.hpp>
+ #include <hyprland/src/desktop/state/WindowState.hpp>
+@@ -122,7 +133,169 @@
+     return true;
+ }
+ 
++// Fuji patch: the app's icon at the left of the title bar. Found by ~/.config/fuji/system/fuji-winicon
++// (desktop file + icon theme → cached PNG) in a background thread, once per window class and size;
++// the texture is made on the render thread.
++namespace FujiIcons {
++    static std::mutex                                            mtx;
++    static std::unordered_map<std::string, std::string>          paths; // key → PNG path ("" = no icon)
++    static std::unordered_set<std::string>                       pending;
++    static std::unordered_map<std::string, SP<Render::ITexture>> textures;
++
++    static void request(const std::string& cls, int size) {
++        const std::string key = cls + "@" + std::to_string(size);
++        {
++            std::lock_guard lock(mtx);
++            if (paths.contains(key) || pending.contains(key))
++                return;
++            pending.insert(key);
++        }
++        std::thread([cls, size, key] {
++            std::string out;
++            const bool  safe = !cls.empty() && std::ranges::all_of(cls, [](char c) { return std::isalnum((unsigned char)c) || c == '.' || c == '-' || c == '_' || c == ' '; });
++            const char* home = getenv("HOME");
++            if (safe && home) {
++                const std::string cmd = std::string(home) + "/.config/fuji/system/fuji-winicon '" + cls + "' " + std::to_string(size) + " 2>/dev/null";
++                if (FILE* p = popen(cmd.c_str(), "r")) {
++                    char buf[1024];
++                    if (fgets(buf, sizeof(buf), p)) {
++                        out = buf;
++                        while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
++                            out.pop_back();
++                    }
++                    pclose(p);
++                }
++            }
++            std::lock_guard lock(mtx);
++            paths[key] = out;
++            pending.erase(key);
++        }).detach();
++    }
++
++    static SP<Render::ITexture> get(const std::string& cls, int size) {
++        const std::string key = cls + "@" + std::to_string(size);
++        if (auto it = textures.find(key); it != textures.end())
++            return it->second;
++        std::string path;
++        {
++            std::lock_guard lock(mtx);
++            auto            it = paths.find(key);
++            if (it == paths.end())
++                return nullptr; // still looking
++            path = it->second;
++        }
++        SP<Render::ITexture> tex;
++        if (!path.empty()) {
++            cairo_surface_t* surf = cairo_image_surface_create_from_png(path.c_str());
++            if (cairo_surface_status(surf) == CAIRO_STATUS_SUCCESS)
++                tex = g_pHyprRenderer->createTexture(surf);
++            cairo_surface_destroy(surf);
++        }
++        textures[key] = tex;
++        return tex;
++    }
++}
++
++// Fuji patch: Hyprland re-centers a tiled window on the cursor when a drag starts, so it jumps.
++// Like Super+drag in hyprland.lua: float it in place first (same position and size), and tile it
++// again when the drag ends (dwindle drops it where the mouse is).
++static bool fujiFloatInPlace(PHLWINDOW w) {
++    if (!w || w->m_isFloating)
++        return false;
++    const Vector2D POS  = w->positionAnimation()->goal();
++    const Vector2D SIZE = w->sizeAnimation()->goal();
++    (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_ENABLE, w);
++    (void)Config::Actions::resize(SIZE, false, w);
++    (void)Config::Actions::move(POS, false, w);
++    return true;
++}
++
++static void fujiRetile(PHLWINDOW w) {
++    if (w && w->m_isFloating)
++        (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_DISABLE, w);
++}
++
++// Fuji patch: on a window's border, and on the bar's outer edges / top corners (which Hyprland's
++// own border grab doesn't reach): left drag moves the window, right drag resizes it (from the
++// nearest corner). Clicks inside the window or the middle of the bar are left alone.
++bool CHyprBar::edenBorderGrab(Event::SCallbackInfo& info, IPointer::SButtonEvent e) {
++    if (e.state != WL_POINTER_BUTTON_STATE_PRESSED) {
++        if (!m_bEdenGrab)
++            return false;
++        m_bEdenGrab = false;
++        g_pKeybindManager->changeMouseBindMode(MBIND_INVALID);
++        if (m_bFujiRetile) {
++            m_bFujiRetile = false;
++            fujiRetile(m_pWindow.lock());
++        }
++        info.cancelled = true;
++        return true;
++    }
++
++    if (e.button != BTN_LEFT && e.button != BTN_RIGHT)
++        return false;
++
++    const auto PWINDOW = m_pWindow.lock();
++    if (!validMapped(PWINDOW) || g_pSeatManager->m_seatGrab) // (fullscreen: the ring is off-screen anyway)
++        return false;
++
++    const auto              MOUSE = g_pInputManager->getMouseCoordsInternal();
++    Desktop::CViewHitTester hitTester{*Desktop::viewState()};
++
++    // A panel / menu over the window (bar dropdowns, launcher…) takes the click, not the window
++    if (const auto PMON = Desktop::focusState()->monitor(); PMON) {
++        for (const auto LAYER : {ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, ZWLR_LAYER_SHELL_V1_LAYER_TOP}) {
++            PHLLS    found = nullptr;
++            Vector2D coords;
++            hitTester.layerSurfaceAt(MOUSE, &PMON->m_layerSurfaceLayers[LAYER], &coords, &found);
++            if (found)
++                return false;
++        }
++    }
++    if (hitTester.windowAt(MOUSE, Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING) != PWINDOW) {
++        Log::logger->log(Log::ERR, "[fuji] skip: other window at {:.0f},{:.0f}", MOUSE.x, MOUSE.y);
++        return false;
++    }
++
++    const CBox surface = PWINDOW->getWindowMainSurfaceBox();
++    if (surface.containsPoint(MOUSE)) {
++        Log::logger->log(Log::ERR, "[fuji] skip: inside the window at {:.0f},{:.0f} (box {:.0f},{:.0f} {:.0f}x{:.0f})", MOUSE.x, MOUSE.y, surface.x, surface.y, surface.w, surface.h);
++        return false; // inside the app
++    }
++
++    const bool   BARSHOWN = !m_hidden && g_pGlobalState->config.enabled->value();
++    const double BAR      = BARSHOWN ? g_pGlobalState->config.barHeight->value() : 0;
++    constexpr double EDGE = 8; // grab width at the bar's sides
++    const CBox   barInside = {surface.x + EDGE, surface.y - BAR + 5, surface.w - 2 * EDGE, BAR - 5};
++    if (BAR > 0 && barInside.containsPoint(MOUSE))
++        return false; // the bar itself: buttons, title drag, double click
++
++    // Only the ring just around the window (+ bar), not anything further out
++    CBox outer = {surface.x, surface.y - BAR, surface.w, surface.h + BAR};
++    outer.expand(18);
++    if (!outer.containsPoint(MOUSE)) {
++        Log::logger->log(Log::ERR, "[fuji] skip: outside the border ring at {:.0f},{:.0f}", MOUSE.x, MOUSE.y);
++        return false;
++    }
++
++    if (Desktop::focusState()->window() != PWINDOW)
++        Desktop::focusState()->fullWindowFocus(PWINDOW, Desktop::FOCUS_REASON_CLICK);
++    if (PWINDOW->m_isFloating)
++        Desktop::windowState()->raise(PWINDOW);
++
++    Log::logger->log(Log::ERR, "[fuji] {} from {:.0f},{:.0f}", e.button == BTN_LEFT ? "move" : "resize", MOUSE.x, MOUSE.y);
++    if (e.button == BTN_LEFT)
++        m_bFujiRetile = fujiFloatInPlace(PWINDOW);
++    g_pKeybindManager->changeMouseBindMode(e.button == BTN_LEFT ? MBIND_MOVE : MBIND_RESIZE);
++    m_bEdenGrab    = true;
++    info.cancelled = true;
++    return true;
++}
++
+ void CHyprBar::onMouseButton(Event::SCallbackInfo& info, IPointer::SButtonEvent e) {
++    if (edenBorderGrab(info, e))
++        return;
++
+     if (!inputIsValid())
+         return;
+ 
+@@ -258,6 +431,10 @@
+     if (m_bDraggingThis) {
+         g_pKeybindManager->changeMouseBindMode(MBIND_INVALID);
+         m_bDraggingThis = false;
++        if (m_bFujiRetile) {
++            m_bFujiRetile = false;
++            fujiRetile(m_pWindow.lock());
++        }
+         if (m_bTouchEv)
+             (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_DISABLE);
+ 
+@@ -270,6 +447,7 @@
+ }
+ 
+ void CHyprBar::handleMovement() {
++    m_bFujiRetile = fujiFloatInPlace(m_pWindow.lock());
+     g_pKeybindManager->changeMouseBindMode(MBIND_MOVE);
+     m_bDraggingThis = true;
+     Log::logger->log(Log::DEBUG, "[hyprbars] Dragging initiated on {:x}", (uintptr_t)m_pWindow.lock().get());
+@@ -554,6 +732,16 @@
+     }
+ 
+     CBox textBox = {titleBarBox.x, titleBarBox.y, (int)BARBUF.x, (int)BARBUF.y};
++
++    // Fuji patch: the app's icon just left of the title; icon + title are centered together
++    SP<Render::ITexture> fujiIcon;
++    const int            fujiIconPx  = std::round(16 * pMonitor->m_scale);
++    const int            fujiIconGap = std::round(7 * pMonitor->m_scale);
++    if (ENABLETITLE && !PWINDOW->m_class.empty()) {
++        FujiIcons::request(PWINDOW->m_class, fujiIconPx);
++        fujiIcon = FujiIcons::get(PWINDOW->m_class, fujiIconPx);
++    }
++
+     if (ENABLETITLE && m_pTextTex) {
+         const auto BARPADDING       = g_pGlobalState->config.barPadding->value();
+         const auto BARBUTTONPADDING = g_pGlobalState->config.barButtonPadding->value();
+@@ -570,9 +758,15 @@
+         const auto xOffset           = ALIGN == "left" ? std::round(scaledBarPadding + (BUTTONSRIGHT ? 0 : scaledButtonsSize)) :
+                                                          std::round(((BARBUF.x - scaledBorderSize) / 2.0 - m_pTextTex->m_size.x / 2.0));
+         const auto yOffset           = std::round((BARBUF.y - m_pTextTex->m_size.y) / 2.0);
+-        CBox       titleBox          = {textBox.x + xOffset, textBox.y + yOffset, m_pTextTex->m_size.x, m_pTextTex->m_size.y};
++        const double shift            = fujiIcon ? (ALIGN == "left" ? fujiIconPx + fujiIconGap : std::round((fujiIconPx + fujiIconGap) / 2.0)) : 0;
++        CBox       titleBox          = {textBox.x + xOffset + shift, textBox.y + yOffset, m_pTextTex->m_size.x, m_pTextTex->m_size.y};
+ 
+         g_pHyprOpenGL->renderTexture(m_pTextTex, titleBox, {.a = a});
++
++        if (fujiIcon) {
++            CBox iconBox = {titleBox.x - fujiIconGap - fujiIconPx, textBox.y + std::round((BARBUF.y - fujiIconPx) / 2.0), (double)fujiIconPx, (double)fujiIconPx};
++            g_pHyprOpenGL->renderTexture(fujiIcon, iconBox, {.a = a});
++        }
+     }
+ 
+     renderBarButtons(&textBox, pMonitor->m_scale, a);

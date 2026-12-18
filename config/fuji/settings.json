@@ -1,0 +1,107 @@
+{
+    "apps": {
+        "browser": "zen-browser",
+        "editor": "kate",
+        "files": "dolphin",
+        "terminal": "kitty"
+    },
+    "bar": {
+        "agent": false,
+        "autoHideStatus": false,
+        "clock24": true,
+        "date": true,
+        "media": true,
+        "seconds": true,
+        "shy": [
+            "agent",
+            "mic",
+            "capture",
+            "|",
+            "network",
+            "bluetooth",
+            "|",
+            "sound",
+            "display",
+            "battery",
+            "|",
+            "bell"
+        ],
+        "shyHidden": [
+        ],
+        "tray": true,
+        "weather": false,
+        "windowTitle": true
+    },
+    "input": {
+        "capsLock": "default",
+        "cursorSize": 30,
+        "disableWhileTyping": true,
+        "flatAccel": false,
+        "followMouse": true,
+        "layoutToggle": "",
+        "leftHanded": false,
+        "middleEmulation": false,
+        "naturalScroll": false,
+        "numlock": false,
+        "repeatDelay": 600,
+        "repeatRate": 25,
+        "scrollFactor": 1,
+        "sensitivity": 0,
+        "speed": 1,
+        "tapToClick": true,
+        "touchpadNaturalScroll": false,
+        "touchpadScrollFactor": 1
+    },
+    "notifications": {
+        "criticalStay": true,
+        "maxVisible": 4,
+        "muted": [
+        ],
+        "position": "top-right",
+        "timeout": 5
+    },
+    "shortcuts": {
+        "custom": [
+        ],
+        "overrides": {
+        }
+    },
+    "sound": {
+        "volumeLimit": 1,
+        "volumeStep": 5
+    },
+    "theme": {
+        "accent": "#7aa2f7",
+        "accent2": "#bb9af7",
+        "barOpacity": 1,
+        "font": "Noto Sans Mono",
+        "panelOpacity": 1,
+        "preset": "tokyo",
+        "radius": 12
+    },
+    "weather": {
+        "enabled": true,
+        "units": "metric"
+    },
+    "windows": {
+        "animSpeed": "snappy",
+        "animations": true,
+        "blur": false,
+        "blurPasses": 2,
+        "blurSize": 1,
+        "border": 2,
+        "dimInactive": false,
+        "dimStrength": 0.22,
+        "fullscreenCorner": true,
+        "gapsIn": 8,
+        "gapsOut": 28,
+        "glow": false,
+        "glowRange": 20,
+        "glowStrength": 0.55,
+        "gradientBorder": true,
+        "inactiveOpacity": 1,
+        "rounding": 14,
+        "shadow": true,
+        "shadowRange": 14
+    }
+}

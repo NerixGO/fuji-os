@@ -1,0 +1,8 @@
+# Fuji OS (Hyprland) session: started by hyprland.lua at login, stopped by fuji-session at logout.
+# It pulls in graphical-session.target, which services like xdg-desktop-portal (Flatpak apps'
+# file dialogs, dark mode, screen sharing) need. KDE / GNOME start their own.
+[Unit]
+Description=Fuji OS Hyprland session
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target

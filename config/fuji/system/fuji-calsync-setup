@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Fuji calendar sync: Google Calendar ⇄ vdirsyncer ⇄ ~/.local/share/calendars ⇄ the bar's calendar.
+# Run from Calendar → ⚙ → "Set up sync". Safe to run again (e.g. when the sign-in expired).
+set -u
+CLIENT="$HOME/.config/quickshell/gcal/client_secret.json"
+CONF="$HOME/.config/vdirsyncer/config"
+TOKEN="$HOME/.local/share/vdirsyncer/google_token"
+c() { printf '\e[1;38;5;209m%s\e[0m\n' "$*"; }
+ok() { printf '\e[32m✓\e[0m %s\n' "$*"; }
+die() { printf '\e[31m✗ %s\e[0m\n' "$*"; read -rp "Press Enter to close"; exit 1; }
+
+clear; echo; c "  🗻  Fuji calendar sync"; echo "  Google Calendar ⇄ this computer (works offline, edits sync back)"; echo
+
+# 1. Programs
+if ! command -v vdirsyncer >/dev/null || ! python3 -c "import aiohttp_oauthlib" 2>/dev/null; then
+    c "1. Installing vdirsyncer (asks for your password)"
+    sudo dnf install -y vdirsyncer python3-aiohttp-oauthlib || die "Install failed"
+fi
+ok "vdirsyncer installed"
+
+# 2. Google OAuth client. Only a client_secret_*.json downloaded while this window waits is taken,
+#    and never one whose ID was disabled before (client_secret.disabled*.json)
+cid() { python3 -c "import json,sys; print(next(iter(json.load(open(sys.argv[1])).values()))['client_id'])" "$1" 2>/dev/null; }
+dead() { local id; id=$(cid "$1"); for d in "$(dirname "$CLIENT")"/client_secret.disabled*.json; do [ -f "$d" ] && [ "$(cid "$d")" = "$id" ] && return 0; done; return 1; }
+if [ -f "$CLIENT" ] && dead "$CLIENT"; then rm -f "$CLIENT"; fi
+if [ ! -f "$CLIENT" ] || [ "${1:-}" = "--new-client" ]; then
+    MARK=$(mktemp); trap 'rm -f "$MARK"' EXIT
+    echo
+    c "Google needs a new OAuth client (one time, ~3 min)"
+    cat <<'HELP'
+   In the page that opens (console.cloud.google.com), signed in as you:
+   1. Top bar → make a NEW project (the old one's client was disabled).
+   2. APIs & Services → OAuth consent screen: External, your email.
+      Audience / Publishing status → "In production" (else sign-in expires every 7 days).
+   3. Credentials → Create credentials → OAuth client ID → type "Desktop app".
+   4. Press "Download JSON". It lands in ~/Downloads; this window picks it up.
+HELP
+    xdg-open "https://console.cloud.google.com/projectcreate" >/dev/null 2>&1 &
+    printf '   Waiting for the downloaded file'
+    while :; do
+        NEW=$(find "$HOME/Downloads" -maxdepth 1 -name 'client_secret_*.json' -newer "$MARK" 2>/dev/null | head -1)
+        if [ -n "$NEW" ]; then
+            if dead "$NEW"; then echo; echo "   That's the old (disabled) client: make a new one."; rm -f "$NEW"; printf '   Waiting'
+            elif python3 -c "import json,sys; assert 'installed' in json.load(open(sys.argv[1]))" "$NEW" 2>/dev/null; then break
+            else echo; echo "   That client isn't type \"Desktop app\": make a Desktop app one."; rm -f "$NEW"; printf '   Waiting'; fi
+        fi
+        printf '.'; sleep 2
+    done; echo
+    mkdir -p "$(dirname "$CLIENT")"
+    install -m 600 "$NEW" "$CLIENT" && rm -f "$NEW" "$TOKEN" "$HOME/.local/share/quickshell/gcal-token.json"
+    ok "New Google client saved"
+fi
+[ -f "$CLIENT" ] || die "No Google OAuth client"
+ok "Google client ready"
+if [ ! -f "$CONF" ]; then
+    mkdir -p "$(dirname "$CONF")" "$HOME/.local/share/calendars" "$HOME/.local/share/vdirsyncer/status"
+    cat > "$CONF" <<CFG
+# Written by Fuji OS (Calendar → ⚙ → Set up sync). Keys are read from $CLIENT.
+[general]
+status_path = "~/.local/share/vdirsyncer/status/"
+
+[pair google]
+a = "google_local"
+b = "google_remote"
+collections = ["from a", "from b"]
+metadata = ["color", "displayname"]
+conflict_resolution = "b wins"
+
+[storage google_local]
+type = "filesystem"
+path = "~/.local/share/calendars/"
+fileext = ".ics"
+
+[storage google_remote]
+type = "google_calendar"
+token_file = "~/.local/share/vdirsyncer/google_token"
+client_id.fetch = ["command", "~/.config/fuji/system/fuji-gclient", "client_id"]
+client_secret.fetch = ["command", "~/.config/fuji/system/fuji-gclient", "client_secret"]
+CFG
+    ok "Config written"
+else
+    ok "Using your config: $CONF"
+fi
+
+# 3. Google needs the CalDAV API switched on in your project (one time)
+echo
+c "2. Turn on the CalDAV API (one time)"
+echo "   Opening the page: pick the project of your OAuth client and press Enable."
+echo "   Already on? Just press Enter."
+xdg-open "https://console.cloud.google.com/apis/library/caldav.googleapis.com" >/dev/null 2>&1 &
+read -rp "   Press Enter when it's enabled… "
+
+# 4. Sign in + first sync
+echo
+c "3. Sign in to Google in your browser (pick the account, allow)"
+[ "${1:-}" = "--relogin" ] && rm -f "$TOKEN"
+yes | timeout 300 vdirsyncer discover || { rm -f "$TOKEN"; die "Sign-in failed or timed out. If Google said \"disabled_client\", run: ~/.config/fuji/system/fuji-calsync-setup --new-client"; }
+vdirsyncer metasync >/dev/null 2>&1
+c "4. Downloading your calendars…"
+vdirsyncer sync || die "First sync failed"
+ok "Calendars synced: $(ls -d "$HOME"/.local/share/calendars/*/ 2>/dev/null | wc -l)"
+
+# 5. Every 15 minutes in the background (through the panel's helper, so it can show problems)
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/fuji-calsync.service" <<U
+[Unit]
+Description=Sync calendars (Fuji, vdirsyncer)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.config/quickshell/scripts/fuji_calendar.py sync
+U
+cat > "$HOME/.config/systemd/user/fuji-calsync.timer" <<U
+[Unit]
+Description=Sync calendars every 15 minutes (Fuji)
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=15m
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target
+U
+rm -f "$HOME/.config/systemd/user/vdirsyncer.service" "$HOME/.config/systemd/user/vdirsyncer.timer"
+systemctl --user daemon-reload
+systemctl --user disable --now vdirsyncer.timer >/dev/null 2>&1
+systemctl --user enable --now fuji-calsync.timer >/dev/null 2>&1 && ok "Syncs every 15 minutes"
+python3 "$HOME/.config/quickshell/scripts/fuji_calendar.py" sync >/dev/null 2>&1
+qs ipc call calendar refresh >/dev/null 2>&1
+echo; c "  Done! Open the calendar on the bar."; echo
+read -rp "Press Enter to close" -t 30

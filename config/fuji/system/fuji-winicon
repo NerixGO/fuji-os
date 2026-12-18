@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""fuji-winicon <window class> [size]: prints a PNG (default 64 px) of that app's icon (for the window title bars).
+
+The app is found by its .desktop file (StartupWMClass or file name), its icon in the current icon
+theme (Papirus-Dark etc.), rendered once into ~/.cache/fuji/winicons/<class>@<size>.png.
+Exit code 1 (nothing printed) when no icon is found.
+"""
+import configparser
+import glob
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf, Gtk  # noqa: E402
+
+SIZE = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 64
+HOME = os.path.expanduser("~")
+CACHE = f"{HOME}/.cache/fuji/winicons"
+
+wmclass = sys.argv[1] if len(sys.argv) > 1 else ""
+if not wmclass or "/" in wmclass:
+    sys.exit(1)
+out = f"{CACHE}/{wmclass}@{SIZE}.png"
+if os.path.exists(out):
+    print(out)
+    sys.exit(0)
+
+dirs = [f"{HOME}/.local/share/applications", "/var/lib/flatpak/exports/share/applications",
+        f"{HOME}/.local/share/flatpak/exports/share/applications", "/var/lib/snapd/desktop/applications"]
+dirs += [d + "/applications" for d in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")]
+
+
+def desktop_icon():
+    want = wmclass.lower()
+    by_name = None
+    for d in dirs:
+        for path in glob.glob(f"{d}/*.desktop"):
+            stem = os.path.basename(path)[:-8].lower()
+            cp = configparser.RawConfigParser(strict=False, interpolation=None)
+            try:
+                cp.read(path, encoding="utf-8")
+                entry = cp["Desktop Entry"]
+            except Exception:
+                continue
+            icon = entry.get("Icon", "")
+            if not icon:
+                continue
+            if entry.get("StartupWMClass", "").lower() == want:
+                return icon
+            if by_name is None and (stem == want or stem.endswith("." + want)):
+                by_name = icon
+    return by_name
+
+
+icon = desktop_icon() or wmclass.lower()
+if os.path.isabs(icon):
+    path = icon if os.path.exists(icon) else None
+else:
+    theme = Gtk.IconTheme()
+    try:
+        name = Gtk.Settings.get_default().get_property("gtk-icon-theme-name") if Gtk.Settings.get_default() else None
+    except Exception:
+        name = None
+    theme.set_custom_theme(os.environ.get("FUJI_ICON_THEME") or name or "Papirus-Dark")
+    info = theme.lookup_icon(icon, SIZE, 0) or theme.lookup_icon(wmclass.lower(), SIZE, 0)
+    path = info.get_filename() if info else None
+if not path:
+    sys.exit(1)
+
+os.makedirs(CACHE, exist_ok=True)
+pix = GdkPixbuf.Pixbuf.new_from_file_at_size(path, SIZE, SIZE)
+tmp = out + ".tmp"
+pix.savev(tmp, "png", [], [])
+os.replace(tmp, out)
+print(out)

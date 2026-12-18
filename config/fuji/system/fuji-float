@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""fuji-float [--size WxH] <command> [args…]: start an app as a floating, centered window.
+
+Fuji Settings opens everything through this (config folders, sound mixer, terminals…), so those
+windows float like the settings window instead of being tiled. Hyprland attaches the rules to the
+process it starts.
+"""
+import json
+import shlex
+import subprocess
+import sys
+
+args = sys.argv[1:]
+size = "1000 680"
+if len(args) >= 2 and args[0] == "--size":
+    size = args[1].replace("x", " ")
+    args = args[2:]
+if not args:
+    sys.exit("usage: fuji-float [--size WxH] <command> [args…]")
+
+cmd = args[0] if len(args) == 1 else shlex.join(args)  # one argument = a shell command line
+lua = "hl.dsp.exec_cmd(%s, { float = true, center = true, size = %s })" % (
+    json.dumps(cmd, ensure_ascii=False), json.dumps(size))
+sys.exit(subprocess.run(["hyprctl", "dispatch", lua], stdout=subprocess.DEVNULL).returncode)

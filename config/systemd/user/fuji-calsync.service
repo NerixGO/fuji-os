@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync calendars (Fuji, vdirsyncer)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.config/quickshell/scripts/fuji_calendar.py sync
