@@ -1,6 +1,6 @@
---- barDeco.hpp.orig	2026-09-27 19:07:10.711343684 +0200
-+++ barDeco.hpp	2026-09-27 21:54:19.920269510 +0200
-@@ -84,6 +84,7 @@
+--- barDeco.hpp.orig
++++ barDeco.hpp
+@@ -87,6 +87,7 @@
      void damageOnButtonHover();
  
      bool inputIsValid();
@@ -8,7 +8,7 @@
      void onMouseButton(Event::SCallbackInfo& info, IPointer::SButtonEvent e);
      void onTouchDown(Event::SCallbackInfo& info, ITouch::SDownEvent e);
      void onTouchUp(Event::SCallbackInfo& info, ITouch::SUpEvent e);
-@@ -110,6 +111,8 @@
+@@ -115,6 +116,8 @@
      bool                m_bTouchEv       = false;
      bool                m_bDragPending   = false;
      bool                m_bCancelledDown = false;
@@ -17,8 +17,8 @@
      int                 m_touchId        = 0;
  
      // store hover state for buttons as a bitfield
---- barDeco.cpp.orig	2026-09-27 19:07:10.708343666 +0200
-+++ barDeco.cpp	2026-09-28 16:06:49.836424853 +0200
+--- barDeco.cpp.orig
++++ barDeco.cpp
 @@ -1,5 +1,16 @@
  #include "barDeco.hpp"
  
@@ -36,7 +36,7 @@
  #include <hyprland/src/Compositor.hpp>
  #include <hyprland/src/desktop/state/FocusState.hpp>
  #include <hyprland/src/desktop/state/WindowState.hpp>
-@@ -122,7 +133,169 @@
+@@ -127,7 +138,169 @@
      return true;
  }
  
@@ -107,7 +107,7 @@
 +// Like Super+drag in hyprland.lua: float it in place first (same position and size), and tile it
 +// again when the drag ends (dwindle drops it where the mouse is).
 +static bool fujiFloatInPlace(PHLWINDOW w) {
-+    if (!w || w->m_isFloating)
++    if (!w || w->isFloating())
 +        return false;
 +    const Vector2D POS  = w->positionAnimation()->goal();
 +    const Vector2D SIZE = w->sizeAnimation()->goal();
@@ -118,7 +118,7 @@
 +}
 +
 +static void fujiRetile(PHLWINDOW w) {
-+    if (w && w->m_isFloating)
++    if (w && w->isFloating())
 +        (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_DISABLE, w);
 +}
 +
@@ -130,7 +130,7 @@
 +        if (!m_bEdenGrab)
 +            return false;
 +        m_bEdenGrab = false;
-+        g_pKeybindManager->changeMouseBindMode(MBIND_INVALID);
++        g_layoutManager->endDragTarget();
 +        if (m_bFujiRetile) {
 +            m_bFujiRetile = false;
 +            fujiRetile(m_pWindow.lock());
@@ -160,13 +160,13 @@
 +        }
 +    }
 +    if (hitTester.windowAt(MOUSE, Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING) != PWINDOW) {
-+        Log::logger->log(Log::ERR, "[fuji] skip: other window at {:.0f},{:.0f}", MOUSE.x, MOUSE.y);
++        LOG(Log::DEBUG, "[fuji] skip: other window at {:.0f},{:.0f}", MOUSE.x, MOUSE.y);
 +        return false;
 +    }
 +
 +    const CBox surface = PWINDOW->getWindowMainSurfaceBox();
 +    if (surface.containsPoint(MOUSE)) {
-+        Log::logger->log(Log::ERR, "[fuji] skip: inside the window at {:.0f},{:.0f} (box {:.0f},{:.0f} {:.0f}x{:.0f})", MOUSE.x, MOUSE.y, surface.x, surface.y, surface.w, surface.h);
++        LOG(Log::DEBUG, "[fuji] skip: inside the window at {:.0f},{:.0f} (box {:.0f},{:.0f} {:.0f}x{:.0f})", MOUSE.x, MOUSE.y, surface.x, surface.y, surface.w, surface.h);
 +        return false; // inside the app
 +    }
 +
@@ -181,19 +181,19 @@
 +    CBox outer = {surface.x, surface.y - BAR, surface.w, surface.h + BAR};
 +    outer.expand(18);
 +    if (!outer.containsPoint(MOUSE)) {
-+        Log::logger->log(Log::ERR, "[fuji] skip: outside the border ring at {:.0f},{:.0f}", MOUSE.x, MOUSE.y);
++        LOG(Log::DEBUG, "[fuji] skip: outside the border ring at {:.0f},{:.0f}", MOUSE.x, MOUSE.y);
 +        return false;
 +    }
 +
 +    if (Desktop::focusState()->window() != PWINDOW)
 +        Desktop::focusState()->fullWindowFocus(PWINDOW, Desktop::FOCUS_REASON_CLICK);
-+    if (PWINDOW->m_isFloating)
++    if (PWINDOW->isFloating())
 +        Desktop::windowState()->raise(PWINDOW);
 +
-+    Log::logger->log(Log::ERR, "[fuji] {} from {:.0f},{:.0f}", e.button == BTN_LEFT ? "move" : "resize", MOUSE.x, MOUSE.y);
++    LOG(Log::DEBUG, "[fuji] {} from {:.0f},{:.0f}", e.button == BTN_LEFT ? "move" : "resize", MOUSE.x, MOUSE.y);
 +    if (e.button == BTN_LEFT)
 +        m_bFujiRetile = fujiFloatInPlace(PWINDOW);
-+    g_pKeybindManager->changeMouseBindMode(e.button == BTN_LEFT ? MBIND_MOVE : MBIND_RESIZE);
++    g_layoutManager->beginDragTarget(PWINDOW->layoutTarget(), e.button == BTN_LEFT ? MBIND_MOVE : MBIND_RESIZE);
 +    m_bEdenGrab    = true;
 +    info.cancelled = true;
 +    return true;
@@ -206,9 +206,9 @@
      if (!inputIsValid())
          return;
  
-@@ -258,6 +431,10 @@
+@@ -314,6 +487,10 @@
      if (m_bDraggingThis) {
-         g_pKeybindManager->changeMouseBindMode(MBIND_INVALID);
+         g_layoutManager->endDragTarget();
          m_bDraggingThis = false;
 +        if (m_bFujiRetile) {
 +            m_bFujiRetile = false;
@@ -217,32 +217,32 @@
          if (m_bTouchEv)
              (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_DISABLE);
  
-@@ -270,6 +447,7 @@
+@@ -326,6 +503,7 @@
  }
  
  void CHyprBar::handleMovement() {
 +    m_bFujiRetile = fujiFloatInPlace(m_pWindow.lock());
-     g_pKeybindManager->changeMouseBindMode(MBIND_MOVE);
+     g_layoutManager->beginDragTarget(m_pWindow.lock()->layoutTarget(), MBIND_MOVE);
      m_bDraggingThis = true;
-     Log::logger->log(Log::DEBUG, "[hyprbars] Dragging initiated on {:x}", (uintptr_t)m_pWindow.lock().get());
-@@ -554,6 +732,16 @@
+     LOG(Log::DEBUG, "[hyprbars] Dragging initiated on {:x}", (uintptr_t)m_pWindow.lock().get());
+@@ -632,6 +810,16 @@
      }
  
-     CBox textBox = {titleBarBox.x, titleBarBox.y, (int)BARBUF.x, (int)BARBUF.y};
+     CBox textBox = {titleBarBox.x, titleBarBox.y, BARBUF.x, BARBUF.y};
 +
 +    // Fuji patch: the app's icon just left of the title; icon + title are centered together
 +    SP<Render::ITexture> fujiIcon;
 +    const int            fujiIconPx  = std::round(16 * pMonitor->m_scale);
 +    const int            fujiIconGap = std::round(7 * pMonitor->m_scale);
-+    if (ENABLETITLE && !PWINDOW->m_class.empty()) {
-+        FujiIcons::request(PWINDOW->m_class, fujiIconPx);
-+        fujiIcon = FujiIcons::get(PWINDOW->m_class, fujiIconPx);
++    if (ENABLETITLE && !PWINDOW->metadata().appID().empty()) {
++        FujiIcons::request(PWINDOW->metadata().appID(), fujiIconPx);
++        fujiIcon = FujiIcons::get(PWINDOW->metadata().appID(), fujiIconPx);
 +    }
 +
      if (ENABLETITLE && m_pTextTex) {
          const auto BARPADDING       = g_pGlobalState->config.barPadding->value();
          const auto BARBUTTONPADDING = g_pGlobalState->config.barButtonPadding->value();
-@@ -570,9 +758,15 @@
+@@ -648,9 +836,15 @@
          const auto xOffset           = ALIGN == "left" ? std::round(scaledBarPadding + (BUTTONSRIGHT ? 0 : scaledButtonsSize)) :
                                                           std::round(((BARBUF.x - scaledBorderSize) / 2.0 - m_pTextTex->m_size.x / 2.0));
          const auto yOffset           = std::round((BARBUF.y - m_pTextTex->m_size.y) / 2.0);
@@ -250,12 +250,12 @@
 +        const double shift            = fujiIcon ? (ALIGN == "left" ? fujiIconPx + fujiIconGap : std::round((fujiIconPx + fujiIconGap) / 2.0)) : 0;
 +        CBox       titleBox          = {textBox.x + xOffset + shift, textBox.y + yOffset, m_pTextTex->m_size.x, m_pTextTex->m_size.y};
  
-         g_pHyprOpenGL->renderTexture(m_pTextTex, titleBox, {.a = a});
+         g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
 +
 +        if (fujiIcon) {
 +            CBox iconBox = {titleBox.x - fujiIconGap - fujiIconPx, textBox.y + std::round((BARBUF.y - fujiIconPx) / 2.0), (double)fujiIconPx, (double)fujiIconPx};
-+            g_pHyprOpenGL->renderTexture(fujiIcon, iconBox, {.a = a});
++            g_pHyprOpenGL->renderTexture(ctx, fujiIcon, iconBox, {.a = a});
 +        }
      }
  
-     renderBarButtons(&textBox, pMonitor->m_scale, a);
+     renderBarButtons(ctx, &textBox, pMonitor->m_scale, a);

@@ -532,12 +532,24 @@ hl.gesture({
 -- TITLE BARS (hyprbars)
 ------------------------------------------------------------
 
--- Self-built from hyprland-plugins commit 7644cec (pinned for 0.56.2).
+-- Self-built from hyprland-plugins commit 2e03a09 (pinned for 0.57.2; was 7644cec for 0.56.2).
 -- Never unload / load plugins in a running session (hyprctl plugin …): swapping it live crashed
 -- Hyprland once. Plugin changes take effect at the next login.
--- After a Hyprland update it must be rebuilt, so it's skipped on any other version.
-if hl.version() == "0.56.2" then
-    -- Fuji build (hyprland-plugins 7644cec + ~/.config/fuji/system/hyprbars-fuji.patch): on a
+-- The Hyprland version libhyprbars-fuji.so was built for (install.sh writes it next to the plugin).
+-- After a Hyprland update: rebuild (SKIP_PACKAGES=1 ./install.sh), then log in again.
+local hyprbarsFor = "0.57.2"
+do
+    local f = io.open(os.getenv("HOME") .. "/.local/lib/hyprland/libhyprbars-fuji.version", "r")
+    if f then hyprbarsFor = f:read("*l") or hyprbarsFor f:close() end
+end
+local hyprbarsMarker = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/hypr/" .. (os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or "x") .. "/hyprbars-path"
+local hyprbarsSkip = false -- a session that started without the plugin stays without it ("skip" in the marker)
+do
+    local f = io.open(hyprbarsMarker, "r")
+    if f then hyprbarsSkip = (f:read("*l") == "skip") f:close() end
+end
+if hl.version() == hyprbarsFor and not hyprbarsSkip then
+    -- Fuji build (hyprland-plugins 2e03a09 + ~/.config/fuji/system/hyprbars-fuji.patch): on a
     -- window's border, left drag moves and right drag resizes. The plain build is libhyprbars.so.
     local wanted = os.getenv("HOME") .. "/.local/lib/hyprland/libhyprbars-fuji.so"
     -- A running session keeps the plugin file it started with: loading a different one here would
@@ -601,6 +613,10 @@ if hl.version() == "0.56.2" then
             action   = "hyprctl dispatch 'hl.dsp.window.fullscreen()'",
         })
     end
+elseif not hyprbarsSkip then
+    -- Started without the plugin (version mismatch): stay without it even if it's rebuilt now
+    local f = io.open(hyprbarsMarker, "w")
+    if f then f:write("skip") f:close() end
 end
 
 

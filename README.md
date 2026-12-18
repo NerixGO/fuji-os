@@ -29,7 +29,7 @@ Options: `SKIP_PACKAGES=1 ./install.sh` (configs only), `SKIP_HYPRBARS=1`.
 | `config/fuji/` | settings.json, assets, session/lock/helper scripts, hyprbars patch |
 | `config/fastfetch/` | fastfetch branding (`ff`) |
 | `config/systemd/user/` | fuji-session.target, calendar sync timer |
-| `hyprbars/` | hyprbars source (hyprland-plugins 7644cec) with the Fuji patch applied |
+| `hyprbars/` | hyprbars source (hyprland-plugins 2e03a09, for Hyprland 0.57.2) with the Fuji patch applied |
 
 ## After installing
 

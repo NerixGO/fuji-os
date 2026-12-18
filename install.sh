@@ -68,6 +68,8 @@ if [ "${SKIP_HYPRBARS:-0}" != 1 ]; then
        && cmake --build "$build/build" -j"$(nproc)"; then
         mkdir -p "$HOME/.local/lib/hyprland"
         cp "$build/build/libhyprbars.so" "$HOME/.local/lib/hyprland/libhyprbars-fuji.so"
+        # hyprland.lua only loads the plugin on the Hyprland version it was built for
+        Hyprland --version | head -1 | awk '{print $2}' > "$HOME/.local/lib/hyprland/libhyprbars-fuji.version"
         echo "installed ~/.local/lib/hyprland/libhyprbars-fuji.so"
     else
         echo "hyprbars build failed (Hyprland version mismatch?). Fuji still runs, just without title bars."
