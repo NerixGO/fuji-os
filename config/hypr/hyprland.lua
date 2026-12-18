@@ -464,7 +464,7 @@ function applyFuji()
         or "rgba(" .. e.accent .. "ff)"
     local glowAlpha = string.format("%02x", math.floor(math.max(0, math.min(1, e.glow_strength)) * 200 + 0.5))
     -- Pointer speed beyond Hyprland's -1..1: a straight custom acceleration curve (speed × movement)
-    local accel = e.flat_accel and "flat" or ""
+    local accel = e.flat_accel and "flat" or "adaptive"
     if math.abs((e.speed or 1) - 1) > 0.01 then
         accel = string.format("custom 1 0 %.3f %.3f", e.speed, e.speed * 2)
     end
